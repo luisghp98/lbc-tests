@@ -123,7 +123,7 @@ Carpeta `e2e/tests/asistencia/`. Comprueban los cargos por asistencia (late chec
 | Archivo | Qué cubre |
 |---|---|
 | `CP-ASIS-cargos.spec.js` | A (late check-in), B (early check-in), C (late check-out) y G-01 (gracia con tarifa por minuto): tarifa fija, por minuto y combinada, gracia, política desactivada y desglose del cargo. D-01 (check-in en un día que no está en el tipo de enrolamiento) edita por la interfaz web el horario del tipo "Solo Mañana" (sin matrículas activas) quitándole el día de hoy, registra un niño con ese tipo, comprueba que el check-in se rechaza sin cargo y restaura el horario; corre cualquier día |
-| `CP-ASIS-forzamiento.spec.js` | E (forzamiento activo/inactivo en el check-in), F (cambio de aula) y D-02 (la gracia se mide con el horario del niño, no el del aula). E-04 solo corre de 07:00 a 18:00 (hora del colegio), porque la presencia del personal no se puede marcar fuera de ese horario. |
+| `CP-ASIS-forzamiento.spec.js` | E (forzamiento activo/inactivo en el check-in), F (cambio de aula) y D-02 (la gracia se mide con el horario del niño, no el del aula). E-04 lee del servidor la ventana de trabajo del día (cambia por día: el sábado cierra más temprano) y marca la presencia del personal dentro de ella; solo se omite si hoy no hay ventana (colegio cerrado) o si todavía no ha abierto. |
 
 **Cómo se simula la hora.** `fn_manual_check_in_child` y `fn_manual_check_out_child` aceptan `p_entry_time` y `p_exit_time` (con el desfase de Nueva York); los cargos usan esa hora. Solo se acepta el día de hoy en la zona del colegio, así que las horas se calculan relativas al horario contratado de hoy (cambia por día en el tipo Full Time). La API no deja crear tipos de matrícula.
 

@@ -168,13 +168,20 @@ test.describe('ASIS: forzamiento y cambio de aula', { tag: '@asistencia' }, () =
     informar('ASIS-F-06', `sin confirmar: ${sin.error}; confirmado: cambio completado`);
   });
 
-  // ---------- Exceso real de ratio con personal presente (solo dentro del horario escolar) ----------
+  // ---------- Exceso real de ratio con personal presente ----------
+  // La presencia del personal solo se puede marcar dentro de la ventana de trabajo de ese día (la del colegio, que cambia por día, o la del propio personal):
+  // se lee del servidor y se marca a la hora actual si cae dentro; si ya pasó la hora de cierre se marca 5 min antes del cierre (la presencia queda en el pasado).
   test('E-04: con personal presente y más niños que el máximo el ratio se excede (activo bloquea, inactivo confirma)', async () => {
-    const ahoraNY = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
-    const min = ahoraNY.getHours() * 60 + ahoraNY.getMinutes();
-    test.skip(min < 7 * 60 + 5 || min > 17 * 60 + 55, 'La presencia del personal solo se puede marcar de 07:00 a 18:00 (hora del colegio)');
     const staffId = (await rest('staff', { headers, query: 'employment_status=eq.active&deleted_at=is.null&limit=1&select=id' })).json[0].id;
-    const ci = await rest('rpc/fn_manual_check_in_staff', { method: 'POST', headers, body: { p_staff_id: staffId, p_school_id: a.schoolId, p_classroom_id: destino.id, p_local_date: a.hoy, p_local_time: hhmm(min) } });
+    const ventana = (await rest('rpc/fn_validate_staff_schedule_event', { method: 'POST', headers, body: { p_staff_id: staffId, p_school_id: a.schoolId, p_event_type: 'clock_in', p_local_date: a.hoy, p_local_time: '12:00:00' } })).json || {};
+    test.skip(!ventana.windowStart, 'Hoy el colegio (o el personal) no tiene ventana de trabajo: no se puede marcar la presencia');
+    const aMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+    const abre = aMin(ventana.windowStart); const cierra = aMin(ventana.windowEnd);
+    const ahoraNY = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+    const ahora = ahoraNY.getHours() * 60 + ahoraNY.getMinutes();
+    test.skip(ahora < abre + 5, `Todavía no abre (${ventana.windowStart}): la presencia no puede quedar en el futuro`);
+    const min = Math.min(ahora, cierra - 5);
+    const ci = await rest('rpc/fn_manual_check_in_staff', { method: 'POST', headers, body: { p_staff_id: staffId, p_school_id: a.schoolId, p_classroom_id: destino.id, p_local_date: a.hoy, p_local_time: hhmm(min), p_entry_time: `${a.hoy}T${hhmm(min)}${a.desfase}` } });
     expect(ci.status, `presencia del personal: ${ci.text}`).toBeLessThan(300);
     staffAtt = ci.json && ci.json.data && ci.json.data.id;
     await forzamiento(true);
