@@ -3,38 +3,46 @@ const { loginViaUI } = require('../../utils/auth');
 const { asUser, rest } = require('../../utils/rest');
 const { QaCleanup } = require('../../utils/qa');
 const { registrarNino } = require('../../utils/wizard');
+const { StaffQA } = require('../../utils/staff');
 const { informar } = require('../../utils/informe');
 
-// LBC-2010: la matrícula creada de noche debe quedar con la fecha local del colegio, no con la de UTC.
-// El arreglo toma la fecha local del navegador (local_date) y el servidor la acepta si está a un día o menos de la fecha UTC.
-// Para no esperar a la noche se fija el reloj del navegador en las 01:30 UTC de hoy: en Nueva York todavía es el día anterior (20:30 o 21:30),
-// igual que a partir de las 19:00 locales en invierno. El servidor sigue con su fecha UTC real, que es la de hoy.
-test.describe('ASIS: fecha de la matrícula creada de noche (LBC-2010)', { tag: '@asistencia' }, () => {
+// LBC-2010: las fechas de la matrícula (inicio, matrícula e emisión de la factura) salen del día local del colegio (schools.timezone), no del dispositivo.
+// Solo si el colegio no tiene zona configurada se usa la fecha del dispositivo. due_date no cambia (inicio del periodo + 30 días).
+// No hace falta correrlo de noche: se simula un dispositivo en una zona cuyo día es distinto al del colegio en ese momento.
+test.describe('ASIS: fecha de la matrícula según la zona del colegio (LBC-2010)', { tag: '@asistencia' }, () => {
   test.setTimeout(300_000);
   test.describe.configure({ retries: 0 }); // cada reintento volvería a registrar al niño
 
   const limpieza = new QaCleanup();
-  let headers;
+  let headers; let colegio; let zonaOriginal;
+  const fechaEn = (zona) => new Date().toLocaleDateString('en-CA', { timeZone: zona });
+  // Zonas lejanas: una va 18 h por delante de Nueva York y la otra 6 h por detrás; a cualquier hora al menos una cae en otro día.
+  const zonaConOtroDia = (zonaColegio) => ['Pacific/Auckland', 'Pacific/Pago_Pago', 'Pacific/Kiritimati'].find((z) => fechaEn(z) !== fechaEn(zonaColegio));
+  const colegioPatch = (body) => rest('schools', { method: 'PATCH', headers, query: `id=eq.${colegio}`, body });
 
   test.beforeAll(async () => {
     headers = await asUser();
+    const s = new StaffQA(headers); await s.iniciar();
+    colegio = s.schoolId;
+    zonaOriginal = (await rest('schools', { headers, query: `id=eq.${colegio}&select=timezone` })).json[0].timezone;
     await limpieza.sweep(headers);
   });
 
   test.afterAll(async () => {
     headers = await asUser();
+    const r = await colegioPatch({ timezone: zonaOriginal });
+    console.log(`[MATRICULA] zona del colegio restaurada (${zonaOriginal}): HTTP ${r.status}`);
     await limpieza.run(headers);
+    expect((await rest('schools', { headers, query: `id=eq.${colegio}&select=timezone` })).json[0].timezone, 'la zona del colegio queda como estaba').toBe(zonaOriginal);
   });
 
-  /** Registra un niño por el wizard con el navegador en esa zona y con el reloj fijado a las 01:30 UTC de hoy; devuelve las fechas guardadas. */
-  async function registrarDeNoche(browser, timezoneId) {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, timezoneId });
+  /** Registra un niño por el wizard con el navegador en esa zona y devuelve las fechas guardadas. */
+  async function registrarDesde(browser, zonaDispositivo) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, timezoneId: zonaDispositivo });
     try {
       const page = await context.newPage();
       await loginViaUI(page);
-      const hoyUtc = new Date().toISOString().slice(0, 10);
-      await page.clock.setFixedTime(new Date(`${hoyUtc}T01:30:00Z`));
-      const fechaNavegador = await page.evaluate(() => new Date().toLocaleDateString('en-CA'));
+      const fechaDispositivo = await page.evaluate(() => new Date().toLocaleDateString('en-CA'));
       const { id } = await registrarNino(page, limpieza);
       const una = async (tabla, query) => ((await rest(tabla, { headers, query })).json || []);
       const [nino] = await una('children', `id=eq.${id}&select=*`);
@@ -42,13 +50,12 @@ test.describe('ASIS: fecha de la matrícula creada de noche (LBC-2010)', { tag: 
       const facturas = await una('invoices', `child_id=eq.${id}&select=*`);
       const dia = (f) => (f ? String(f).slice(0, 10) : f);
       return {
-        hoyUtc, fechaNavegador, nino, matricula, facturas,
+        fechaDispositivo, matricula,
         fechas: {
-          'children.enrollment_date': dia(nino && nino.enrollment_date),
-          'enrollments.enrollment_date': dia(matricula && matricula.enrollment_date),
           'enrollments.start_date': dia(matricula && matricula.start_date),
+          'enrollments.enrollment_date': dia(matricula && matricula.enrollment_date),
+          'children.enrollment_date': dia(nino && nino.enrollment_date),
           'invoices.issue_date': facturas.map((f) => dia(f.issue_date)),
-          'invoices.due_date': facturas.map((f) => dia(f.due_date)),
         },
       };
     } finally {
@@ -56,21 +63,36 @@ test.describe('ASIS: fecha de la matrícula creada de noche (LBC-2010)', { tag: 
     }
   }
 
-  test('M-01: de noche en Nueva York (ya es mañana en UTC) la matrícula queda con la fecha local y no con la de UTC', async ({ browser }) => {
-    const r = await registrarDeNoche(browser, 'America/New_York');
-    const ayer = new Date(Date.parse(`${r.hoyUtc}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
-    expect(r.fechaNavegador, 'el reloj simulado del navegador debe estar en el día anterior al de UTC').toBe(ayer);
-    informar('ASIS-M-01', `navegador en ${r.fechaNavegador} (NY, de noche); servidor en UTC ${r.hoyUtc}; fechas guardadas: ${JSON.stringify(r.fechas)}`);
+  const comprobar = (fechas, esperada) => {
+    expect(fechas['enrollments.start_date'], 'enrollments.start_date').toBe(esperada);
+    expect(fechas['enrollments.enrollment_date'], 'enrollments.enrollment_date').toBe(esperada);
+    expect(fechas['children.enrollment_date'], 'children.enrollment_date').toBe(esperada);
+    for (const f of fechas['invoices.issue_date']) expect(f, 'invoices.issue_date').toBe(esperada);
+  };
+
+  test('M-01: con el dispositivo en otra zona, la matrícula toma el día local del colegio y no el del dispositivo', async ({ browser }) => {
+    expect(zonaOriginal, 'el colegio de pruebas debe tener zona horaria configurada').toBeTruthy();
+    const zona = zonaConOtroDia(zonaOriginal);
+    test.skip(!zona, 'Ninguna zona de prueba tiene hoy un día distinto al del colegio');
+    const esperada = fechaEn(zonaOriginal);
+    const r = await registrarDesde(browser, zona);
+    informar('ASIS-M-01', `colegio en ${zonaOriginal} (${esperada}); dispositivo en ${zona} (${r.fechaDispositivo}); fechas guardadas: ${JSON.stringify(r.fechas)}`);
+    expect(r.fechaDispositivo, 'el dispositivo simulado debe estar en otro día').not.toBe(esperada);
     expect(r.matricula, 'el niño debe tener matrícula').toBeTruthy();
-    expect(r.fechas['enrollments.start_date'], `enrollments.start_date debe ser la fecha local (${ayer}) y no la de UTC (${r.hoyUtc})`).toBe(ayer);
-    expect(r.fechas['enrollments.enrollment_date'], 'enrollments.enrollment_date').toBe(ayer);
-    expect(r.fechas['children.enrollment_date'], 'children.enrollment_date').toBe(ayer);
-    for (const f of r.fechas['invoices.issue_date']) expect(f, 'invoices.issue_date').toBe(ayer);
+    comprobar(r.fechas, esperada);
   });
 
-  // Informativo: el arreglo toma la fecha del navegador. Con el dispositivo en UTC la matrícula de esa misma noche queda con la fecha de UTC (la de mañana en Nueva York).
-  test('M-02 (informativo): con el dispositivo en UTC la matrícula de esa misma noche toma la fecha de UTC', async ({ browser }) => {
-    const r = await registrarDeNoche(browser, 'UTC');
-    informar('ASIS-M-02', `dispositivo en UTC, navegador en ${r.fechaNavegador}; servidor en UTC ${r.hoyUtc}; fechas guardadas: ${JSON.stringify(r.fechas)}`);
+  test('M-02: si el colegio no tiene zona horaria configurada, se usa la fecha del dispositivo', async ({ browser }) => {
+    const zona = zonaConOtroDia(zonaOriginal || 'America/New_York');
+    test.skip(!zona, 'Ninguna zona de prueba tiene hoy un día distinto al del colegio');
+    const quitar = await colegioPatch({ timezone: null });
+    expect(quitar.status, `quitar la zona del colegio: ${quitar.text}`).toBeLessThan(300);
+    try {
+      const r = await registrarDesde(browser, zona);
+      informar('ASIS-M-02', `colegio sin zona; dispositivo en ${zona} (${r.fechaDispositivo}); fechas guardadas: ${JSON.stringify(r.fechas)}`);
+      comprobar(r.fechas, r.fechaDispositivo);
+    } finally {
+      await colegioPatch({ timezone: zonaOriginal }); // el colegio no debe quedar sin zona si algo falla
+    }
   });
 });
