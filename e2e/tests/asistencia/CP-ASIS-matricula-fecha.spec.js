@@ -82,14 +82,31 @@ test.describe('ASIS: fecha de la matrícula según la zona del colegio (LBC-2010
     comprobar(r.fechas, esperada);
   });
 
-  test('M-02: si el colegio no tiene zona horaria configurada, se usa la fecha del dispositivo', async ({ browser }) => {
+  // De día el día de Nueva York y el de UTC coinciden: para distinguir "día del colegio" de "día de UTC" se pone al colegio, solo durante la prueba,
+  // una zona cuyo día difiere del de UTC, y el dispositivo en UTC.
+  test('M-02: la fecha sale de la zona del colegio y no del día de UTC ni del dispositivo (colegio en otra zona)', async ({ browser }) => {
+    const zonaColegio = ['Pacific/Auckland', 'Pacific/Pago_Pago'].find((z) => fechaEn(z) !== fechaEn('UTC'));
+    const esperada = fechaEn(zonaColegio);
+    const poner = await colegioPatch({ timezone: zonaColegio });
+    expect(poner.status, `poner la zona del colegio: ${poner.text}`).toBeLessThan(300);
+    try {
+      const r = await registrarDesde(browser, 'UTC');
+      informar('ASIS-M-02', `colegio en ${zonaColegio} (${esperada}); dispositivo en UTC (${r.fechaDispositivo}); fechas guardadas: ${JSON.stringify(r.fechas)}`);
+      expect(r.fechaDispositivo, 'el dispositivo (UTC) debe estar en otro día que el colegio').not.toBe(esperada);
+      comprobar(r.fechas, esperada);
+    } finally {
+      await colegioPatch({ timezone: zonaOriginal }); // el colegio no debe quedar con otra zona si algo falla
+    }
+  });
+
+  test('M-03: si el colegio no tiene zona horaria configurada, se usa la fecha del dispositivo', async ({ browser }) => {
     const zona = zonaConOtroDia(zonaOriginal || 'America/New_York');
     test.skip(!zona, 'Ninguna zona de prueba tiene hoy un día distinto al del colegio');
     const quitar = await colegioPatch({ timezone: null });
     expect(quitar.status, `quitar la zona del colegio: ${quitar.text}`).toBeLessThan(300);
     try {
       const r = await registrarDesde(browser, zona);
-      informar('ASIS-M-02', `colegio sin zona; dispositivo en ${zona} (${r.fechaDispositivo}); fechas guardadas: ${JSON.stringify(r.fechas)}`);
+      informar('ASIS-M-03', `colegio sin zona; dispositivo en ${zona} (${r.fechaDispositivo}); fechas guardadas: ${JSON.stringify(r.fechas)}`);
       comprobar(r.fechas, r.fechaDispositivo);
     } finally {
       await colegioPatch({ timezone: zonaOriginal }); // el colegio no debe quedar sin zona si algo falla
