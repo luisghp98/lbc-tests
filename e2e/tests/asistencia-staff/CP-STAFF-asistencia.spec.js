@@ -223,6 +223,15 @@ test.describe('STAFF: asistencia del staff', { tag: '@asistencia' }, () => {
       expect(a.ok, a.error).toBe(true);
     });
 
+    test('B-07: un break con el fin anterior a su inicio no puede quedar con duración negativa', async () => {
+      const b = await s.iniciarBreak(att, vacia.id, 'lunch', ini + 110);
+      const neg = await s.terminarBreak(b.id, ini + 100); // fin 10 min antes del inicio
+      const duracion = neg.ok ? neg.json[0].duration_minutes : null;
+      informar('STAFF-B-07', `fin 10 min antes del inicio: ${neg.ok ? `ACEPTADO por la base (duración=${duracion})` : 'rechazado'}`);
+      expect(b.ok, b.error).toBe(true);
+      expect(neg.ok && duracion < 0, 'el fin anterior al inicio no debe quedar con duración negativa').toBe(false);
+    });
+
     test('B-05: el almuerzo programado no restringe los eventos dentro del horario de trabajo', async () => {
       const res = {};
       for (const [evento, min] of [['clock_in', medio], ['break_in', medio - 10], ['break_out', medio + 10], ['clock_out', medio]]) {
