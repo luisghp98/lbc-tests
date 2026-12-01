@@ -51,7 +51,8 @@ test.describe('ASIS: forzamiento y cambio de aula', { tag: '@asistencia' }, () =
   };
 
   test.beforeAll(async ({ browser }) => {
-    page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    // El colegio está en America/New_York y el wizard toma la fecha del navegador (LBC-2010): el navegador de la prueba debe tener esa zona (el runner de Actions está en UTC).
+    page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, timezoneId: 'America/New_York' })).newPage();
     await loginViaUI(page);
     headers = await asUser();
     await limpieza.sweep(headers); await aulas.sweep(headers);
