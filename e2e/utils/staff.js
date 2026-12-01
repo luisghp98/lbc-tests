@@ -46,6 +46,12 @@ class StaffQA {
     return v.windowStart ? { abre: aMin(v.windowStart), cierra: aMin(v.windowEnd), fuente: v.source } : null;
   }
 
+  /** Minutos desde medianoche de la hora actual del colegio. */
+  ahoraMin() {
+    const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+    return d.getHours() * 60 + d.getMinutes();
+  }
+
   /** Semana completa para fn_save_staff_work_schedule: solo hoy trabaja (si trabaja) en la ventana indicada, con un almuerzo en el medio. */
   semana(hoyTrabaja, ini, fin) {
     return [0, 1, 2, 3, 4, 5, 6].map((d) => {

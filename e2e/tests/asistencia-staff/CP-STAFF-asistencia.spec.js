@@ -168,7 +168,11 @@ test.describe('STAFF: asistencia del staff', { tag: '@asistencia' }, () => {
   // ---------- B. Breaks ----------
   test.describe('B. Breaks', () => {
     let att; let brk;
-    test.beforeAll(async () => { await s.limpiarDia(); const r = await s.entrar(ini + 5, vacia.id); expect(r.ok, r.error).toBe(true); att = r.id; });
+    test.beforeAll(async () => {
+      // La base rechaza un break que empieza en el futuro (staff_break_in_future, arreglo de LBC-2009) y estos casos usan horas fijas del día.
+      test.skip(s.ahoraMin() < ini + 130, `Un break no puede empezar en el futuro (staff_break_in_future): estos casos corren cuando la hora del colegio pasa de ${aHora(ini + 130).slice(0, 5)}`);
+      await s.limpiarDia(); const r = await s.entrar(ini + 5, vacia.id); expect(r.ok, r.error).toBe(true); att = r.id;
+    });
 
     test('B-01: el break-in dentro del horario crea el break y la asistencia sigue abierta', async () => {
       const v = await s.validarHorario('break_in', aHora(ini + 60));
